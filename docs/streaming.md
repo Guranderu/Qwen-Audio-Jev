@@ -1,0 +1,100 @@
+# Streaming Inference
+
+Streaming requires a Qwen-Audio-3.1-Jev-Tiny checkpoint trained with `<decide_streaming>` and its
+matching tokenizer. Qwen-Audio-3.1-Jev remains available for complete-audio inference. Adding
+a token to an older checkpoint does not train a streaming model.
+
+## Prompt and Time Steps
+
+The System message contains the fixed instruction, two newlines, and compact
+task JSON. Audio descriptors contain only `id` and `role`; questions and
+criteria belong in the System request. Streaming accepts one audio stream.
+The User message starts as follows:
+
+```text
+<|audio_start|>[chunk_0 embedding]<decide_streaming>[chunk_1 embedding]<decide_streaming>...
+```
+
+Each chunk contains 2560 mono samples at 16 kHz (160 ms). The Whisper frontend
+processes each chunk independently into 16 frames of 128-bin mel features.
+The Qwen-Audio-3.1-Jev-Tiny encoder and adaptor produce one audio token, immediately followed by
+one query token. No newline separates chunks or queries. The causal decoder
+retains the complete preceding audio/query history. Every query emits a result;
+inference does not apply training-time frame sampling or supervision masks.
+
+Noul defaults to "The proposition is supported by the audio." and
+"The proposition is not supported by the audio." Score criteria are serialized
+as an ordered object with string indices. Each Score step includes
+`score_level`, the argmax level used by native streaming evaluation, alongside
+the usual probabilities and expected-level `score`. `score_values` only adds
+an output scale mapping.
+
+## Decode an Audio File
+
+```bash
+qwen-audio-jev --variant qwen-audio-3.1-jev-tiny --checkpoint /path/to/stream-trained-tiny-hf \
+  --streaming --task noul --question-id vad \
+  --question 'Is human speech active now?' --audio /path/to/audio.wav \
+  --pad-final-chunk --output /path/to/new-stream-results.json
+```
+
+JSON/JSONL requests may instead set `"streaming":true` and
+`"pad_final_chunk":true`. FFmpeg decodes the file to mono 16 kHz. Results
+include each step's `response`, `end_sample`, and `time_seconds`, plus
+`audio_samples` and `padded_samples` for the stream. A partial final chunk
+raises an error unless padding is explicitly enabled. The final timestamp
+refers to the real audio end and the padding count is recorded.
+`--check-inputs` checks tokenization, mel features, and query positions on CPU.
+
+```python
+from qwen_audio_jev import JevModel
+
+result = JevModel('/path/to/stream-trained-tiny-hf', variant='qwen-audio-3.1-jev-tiny').predict(
+    audio='/path/to/audio.wav', task='noul', question='Is human speech active now?',
+    streaming=True, pad_final_chunk=True,
+)
+for step in result['steps']:
+    print(step['time_seconds'], step['response'])
+```
+
+File decoding evaluates all causal query positions together; it does not
+simulate audio arrival latency.
+
+BF16 probabilities can differ between file inference and resident sessions,
+which use different batch and sequence shapes. Check thresholds and score
+calibration with the same inference path used in your application.
+
+## Receive Waveform Chunks with a Resident Model
+
+```python
+import torch
+from qwen_audio_jev import JevForAudioDecision, JevProcessor, JevStreamingSession
+
+checkpoint = '/path/to/stream-trained-tiny-hf'
+processor = JevProcessor.from_pretrained(checkpoint, max_length=2048)
+model = JevForAudioDecision.from_pretrained(
+    checkpoint, dtype=torch.bfloat16, device_map={'': 'cuda:0'}, local_files_only=True,
+)
+session = JevStreamingSession(model, processor, task='noul',
+                              question='Is human speech active now?', question_id='vad')
+for samples in incoming_mono_16khz_chunks:
+    # One-dimensional float waveform at 16 kHz; arbitrary packet sizes.
+    for result in session.push(samples):
+        print(result['time_seconds'], result['response'])
+for result in session.finish(pad_final_chunk=True):
+    print(result['time_seconds'], result['response'])
+```
+
+The model stays in memory; each session owns separate history. Every completed
+2560-sample chunk emits one result. The reference implementation recomputes
+the causal decoder prefix and does not yet use a KV cache or claim real-time
+latency. Context overflow raises an error without silently cropping history.
+Start a new session at an application-defined boundary. Do not mix recordings
+or questions in one session.
+
+## Task Examples
+
+See `examples/streaming_vad.json` and `examples/streaming_snr.json`.
+Rolling SNR asks about the preceding 1.28 seconds
+and includes the current ten-level boundaries: -10, -5, 0, 5, 10, 15, 20, 25,
+30 dB.

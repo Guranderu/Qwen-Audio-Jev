@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="486" viewBox="0 0 1200 648" role="img" aria-label="Qwen-Audio-Jev model architecture">
+<title>Qwen-Audio-Jev model architecture</title>
+<desc>Task instructions and streaming or non-streaming audio feed the audio-language model. Streaming inserts &lt;decide&gt; tokens while audio arrives. Non-streaming appends a learnable &lt;decide&gt; after the complete audio. The hidden state at &lt;decide&gt; feeds the task's Jev decision head.</desc>
+<rect x="8" y="10" width="1184" height="238" rx="10" fill="#FAF8FF" stroke="#B39CEB" stroke-width="2"/>
+<text x="26" y="36" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#5B35E6">Jev Decision Head</text>
+<text x="26" y="57" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#6C6680">No autoregressive answer generation</text>
+<rect x="20" y="67" width="368" height="151" rx="5" fill="#FCFAFF" stroke="#8C72F5" stroke-width="2"/>
+<text x="38" y="96" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#5B35E6">Choice</text>
+<rect x="278" y="79" width="92" height="24" rx="4" fill="#EDE6FF" stroke="#EDE6FF" stroke-width="0"/>
+<text x="324" y="97" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#5B35E6">d → 64</text>
+<text x="38" y="122" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#6C6680">Affine projection (d = 2048)</text>
+<text x="38" y="147" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#5B35E6">Masked candidate softmax</text>
+<polyline points="38,158 370,158" fill="none" stroke="#DFD6F6" stroke-width="1.3" stroke-linejoin="round"/>
+<text x="38" y="183" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" fill="#25213E">Candidate probabilities</text>
+<text x="38" y="205" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#6C6680">Select the highest-probability option</text>
+<rect x="416" y="67" width="368" height="151" rx="5" fill="#FCFAFF" stroke="#8C72F5" stroke-width="2"/>
+<text x="434" y="96" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#5B35E6">Noul</text>
+<rect x="674" y="79" width="92" height="24" rx="4" fill="#EDE6FF" stroke="#EDE6FF" stroke-width="0"/>
+<text x="720" y="97" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#5B35E6">d → 1</text>
+<text x="434" y="122" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#6C6680">Affine projection (d = 2048)</text>
+<text x="434" y="147" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#5B35E6">Sigmoid</text>
+<polyline points="434,158 766,158" fill="none" stroke="#DFD6F6" stroke-width="1.3" stroke-linejoin="round"/>
+<text x="434" y="183" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" fill="#25213E">p(true) = sigmoid(z)</text>
+<text x="434" y="205" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#6C6680">Probability that a proposition is true</text>
+<rect x="812" y="67" width="368" height="151" rx="5" fill="#FCFAFF" stroke="#8C72F5" stroke-width="2"/>
+<text x="830" y="96" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#5B35E6">Score</text>
+<rect x="1070" y="79" width="92" height="24" rx="4" fill="#EDE6FF" stroke="#EDE6FF" stroke-width="0"/>
+<text x="1116" y="97" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#5B35E6">d → 10</text>
+<text x="830" y="122" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#6C6680">Affine projection (d = 2048)</text>
+<text x="830" y="147" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#5B35E6">Masked ordered-level softmax</text>
+<polyline points="830,158 1162,158" fill="none" stroke="#DFD6F6" stroke-width="1.3" stroke-linejoin="round"/>
+<text x="830" y="183" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400" fill="#25213E">Expected rating: s = Σ k p(k)</text>
+<text x="830" y="205" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#6C6680">Attribute value, not confidence</text>
+<polyline points="600,259 600,233 204,233 204,218" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="204,218 200.0,226 208.0,226" fill="#5B35E6"/>
+<polyline points="600,259 600,218" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="600,218 596.0,226 604.0,226" fill="#5B35E6"/>
+<polyline points="600,233 996,233 996,218" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="996,218 992.0,226 1000.0,226" fill="#5B35E6"/>
+<g id="decision-readout" font-family="Arial, Helvetica, sans-serif">
+  <rect x="328" y="259" width="544" height="40" rx="5" fill="#FAF8FF" stroke="#AA94E5" stroke-width="1.8"/>
+  <text x="350" y="285" font-size="17" fill="#6C6680">LM output states</text>
+  <g text-anchor="middle" font-size="19" fill="#6C6680">
+    <text x="490" y="285">h₁</text>
+    <text x="517" y="285">…</text>
+    <text x="551" y="285">hₜ₋₁</text>
+  </g>
+  <rect x="577" y="259" width="46" height="40" rx="4" fill="#EDE6FF" stroke="#8C72F5" stroke-width="1.8"/>
+  <text x="600" y="286" text-anchor="middle" font-size="23" font-weight="700" fill="#5B35E6">hₜ</text>
+  <text x="646" y="285" font-size="17" font-weight="700" fill="#5B35E6">at the &lt;decide&gt; token</text>
+</g>
+<polyline points="600,323 600,299" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="600,299 596.0,307 604.0,307" fill="#5B35E6"/>
+<rect x="20" y="323" width="1160" height="56" rx="5" fill="#E8DFFA" stroke="#5B35E6" stroke-width="2.2"/>
+<text x="600" y="361" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#5B35E6">Qwen-Audio-Jev</text>
+<polyline points="213,405 213,392 618,392 618,405" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polyline points="416,392 416,379" fill="none" stroke="#5B35E6" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="416,379 412,387 420,387" fill="#5B35E6"/>
+<g transform="translate(-370 0)">
+<rect x="390" y="405" width="386" height="233" rx="5" fill="#FCFAFF" stroke="#BAA6F1" stroke-width="2"/>
+<text x="408" y="434" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#5B35E6">Natural-language Question</text>
+<text x="408" y="456" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#6C6680">User specifies what to decide</text>
+<rect x="403" y="469" width="360" height="47" rx="3" fill="#FFFFFF" stroke="#E0D6F5" stroke-width="1.2"/>
+<text x="416" y="499" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#5B35E6">Choice</text>
+<text x="496" y="499" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">Which acoustic scene is this?</text>
+<rect x="403" y="521" width="360" height="47" rx="3" fill="#FFFFFF" stroke="#E0D6F5" stroke-width="1.2"/>
+<text x="416" y="551" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#5B35E6">Noul</text>
+<text x="496" y="551" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">Are these the same speaker?</text>
+<rect x="403" y="573" width="360" height="47" rx="3" fill="#FFFFFF" stroke="#E0D6F5" stroke-width="1.2"/>
+<text x="416" y="603" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#5B35E6">Score</text>
+<text x="496" y="603" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">How good is the audio quality?</text>
+<rect x="796" y="405" width="384" height="233" rx="5" fill="#F7FCF9" stroke="#A4DAB6" stroke-width="2"/>
+<text x="814" y="434" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#0D9654">Answer Specification</text>
+<text x="814" y="456" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#6C6680">Primitive + admissible answers</text>
+<rect x="809" y="469" width="358" height="47" rx="3" fill="#FFFFFF" stroke="#CFE8D9" stroke-width="1.2"/>
+<text x="822" y="499" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#0D9654">Choice</text>
+<text x="902" y="499" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">Candidate descriptions</text>
+<rect x="809" y="521" width="358" height="47" rx="3" fill="#FFFFFF" stroke="#CFE8D9" stroke-width="1.2"/>
+<text x="822" y="551" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#0D9654">Noul</text>
+<text x="902" y="551" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">False / true outcomes</text>
+<rect x="809" y="573" width="358" height="47" rx="3" fill="#FFFFFF" stroke="#CFE8D9" stroke-width="1.2"/>
+<text x="822" y="603" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#0D9654">Score</text>
+<text x="902" y="603" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="400" fill="#25213E">Ordered levels and criteria</text>
+</g>
+<g id="audio-input">
+  <polyline points="1005,405 1005,379" fill="none" stroke="#2786E8" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="1005,379 1001,387 1009,387" fill="#2786E8"/>
+  <rect x="830" y="405" width="350" height="233" rx="5" fill="#F2F8FF" stroke="#96C9F9" stroke-width="2"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="848" y="434" font-size="25" font-weight="700" fill="#06539F">Audio Input</text>
+    <text x="848" y="456" font-size="18" fill="#6C6680">Audio encoder → audio adaptor</text>
+
+    <rect x="844" y="469" width="322" height="75" rx="5" fill="#FFFFFF" stroke="#C8E3F9"/>
+    <text x="856" y="490" font-size="19" font-weight="700" fill="#06539F">Streaming</text>
+    <text x="856" y="510" font-size="16" fill="#6C6680">Insert &lt;decide&gt; as audio arrives</text>
+    <g text-anchor="middle" font-size="15" font-weight="700">
+      <rect x="856" y="518" width="54" height="19" rx="3" fill="#DBEAFE"/>
+      <text x="883" y="532" fill="#064D8D">Chunk</text>
+      <rect x="917" y="518" width="79" height="19" rx="3" fill="#EDE6FF"/>
+      <text x="956.5" y="532" fill="#5B35E6">&lt;decide&gt;</text>
+      <rect x="1003" y="518" width="54" height="19" rx="3" fill="#DBEAFE"/>
+      <text x="1030" y="532" fill="#064D8D">Chunk</text>
+      <rect x="1064" y="518" width="79" height="19" rx="3" fill="#EDE6FF"/>
+      <text x="1103.5" y="532" fill="#5B35E6">&lt;decide&gt;</text>
+      <text x="1153" y="532" fill="#6C6680">…</text>
+    </g>
+
+    <rect x="844" y="553" width="322" height="75" rx="5" fill="#FFFFFF" stroke="#C8E3F9"/>
+    <text x="856" y="574" font-size="19" font-weight="700" fill="#06539F">Non-streaming</text>
+    <text x="856" y="594" font-size="16" fill="#6C6680">Append a learnable &lt;decide&gt; after audio</text>
+    <g text-anchor="middle" font-size="15" font-weight="700">
+      <rect x="856" y="602" width="208" height="19" rx="3" fill="#DBEAFE"/>
+      <text x="960" y="616" fill="#064D8D">Complete audio</text>
+      <rect x="1071" y="602" width="79" height="19" rx="3" fill="#EDE6FF"/>
+      <text x="1110.5" y="616" fill="#5B35E6">&lt;decide&gt;</text>
+    </g>
+  </g>
+</g>
+</svg>

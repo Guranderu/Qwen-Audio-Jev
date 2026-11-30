@@ -1,0 +1,254 @@
+"""HF release contracts and inference for both model variants."""
+import importlib.util
+from importlib import metadata
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+import wave
+from unittest.mock import patch
+
+from qwen_audio_jev.hf_runner import JevModel, inspect_hf_checkpoint
+from qwen_audio_jev.variants import normalize_variant
+
+
+def hf_available():
+    try:
+        return importlib.util.find_spec("torch") is not None and metadata.version("transformers") == "5.3.0"
+    except metadata.PackageNotFoundError:
+        return False
+
+
+class HFCheckpointTests(unittest.TestCase):
+    def test_prepare_reports_public_variant_and_keeps_streaming_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            audio = root / "audio.wav"
+            audio.write_bytes(b"placeholder")
+            for variant in ("qwen-audio-3.1-jev", "qwen-audio-3.1-jev-tiny"):
+                model = JevModel(variant=variant, work_dir=root / variant)
+                inspected = {"variant": variant, "format": "huggingface-safetensors"}
+                with self.subTest(variant=variant), patch.object(model, "preflight", return_value=inspected):
+                    if variant == "qwen-audio-3.1-jev":
+                        with self.assertRaisesRegex(ValueError, "Streaming requires"):
+                            model.predict(task="noul", question="Speech?", audio=str(audio),
+                                          streaming=True, mode="prepare-only")
+                        self.assertFalse(model.work_dir.exists())
+                    else:
+                        prepared = model.predict(task="noul", question="Speech?", audio=str(audio),
+                                                 streaming=True, mode="prepare-only")
+                        self.assertEqual(prepared["variant"], variant)
+                        state = json.loads((Path(prepared["run_dir"]) / "request.json").read_text())
+                        self.assertEqual(state["checkpoint"]["variant"], variant)
+
+    def test_hf_checkpoint_requires_config_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "config.json"):
+                inspect_hf_checkpoint(directory)
+
+    def test_multigpu_profile_rejected_before_checkpoint_access(self):
+        for count in (0, 2, 8):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "single-GPU"):
+                JevModel(checkpoint="/missing", gpus=count)
+
+    def test_validation_stays_independent_of_model_weights(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio.wav"
+            audio.write_bytes(b"placeholder")
+            result = JevModel(checkpoint="/missing").predict(
+                audio=str(audio), task="score", question="Quality?",
+                criteria=["low", "high"], score_values=[1, 5], mode="validate-only")
+        self.assertEqual(result["score_values"], [1, 5])
+
+
+@unittest.skipUnless(hf_available(), "Optional torch and Transformers 5.3.0 HF checks")
+class NativeHFTests(unittest.TestCase):
+    def test_processor_uses_tiny_frontend_rate_for_public_variant(self):
+        from qwen_audio_jev.hf.processing_jev import JevProcessor
+        from streaming_fixtures import aligned_tokenizer
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mel_filters.npz").touch()
+            for variant, rate in (("qwen-audio-3.1-jev", 8), ("qwen-audio-3.1-jev-tiny", 16)):
+                (root / "config.json").write_text(json.dumps({"variant": variant}))
+                with self.subTest(variant=variant), patch(
+                        "qwen_audio_jev.hf.processing_jev.AutoTokenizer.from_pretrained", return_value=aligned_tokenizer()):
+                    self.assertEqual(JevProcessor.from_pretrained(root).audio_downsample, rate)
+
+    @staticmethod
+    def config(variant="base"):
+        from qwen_audio_jev.hf import JevConfig
+        return JevConfig(
+            variant=variant,
+            text_config={"vocab_size": 64, "hidden_size": 16, "num_hidden_layers": 4,
+                         "intermediate_size": 32,
+                         "num_attention_heads": 2, "num_key_value_heads": 1, "head_dim": 8,
+                         "linear_key_head_dim": 4, "linear_value_head_dim": 4,
+                         "linear_num_key_heads": 2, "linear_num_value_heads": 2,
+                         "moe_intermediate_size": 8, "shared_expert_intermediate_size": 8,
+                         "num_experts": 2, "num_experts_per_tok": 1,
+                         "rope_parameters": {"rope_type": "default", "rope_theta": 10000,
+                                             "partial_rotary_factor": 0.5}},
+            audio_config={"input_size": 8, "encoder_dim": 16, "attention_heads": 2,
+                          "num_blocks": 1, "kernel_size": 3, "adaptor_ffn_dim": 16,
+                          "adaptor_attention_heads": 2, "adaptor_num_layers": int(variant == "base"),
+                          "conv_dim": 12, "intermediate_size": 32, "kv_heads": 1, "head_dim": 8})
+
+    @staticmethod
+    def inputs():
+        import torch
+        return {"input_ids": torch.tensor([[1, 0, 0, 0, 0, 2, 3, 4]]), "speech": [torch.randn(32, 8)],
+                "feature_beg": [1], "fake_token_len": [4], "decision_position": 7}
+
+    def test_complete_hf_model_roundtrip_preserves_all_head_logits(self):
+        import torch
+        from qwen_audio_jev.hf import JevForAudioDecision
+        for variant, other in (("base", "tiny"), ("tiny", "base")):
+            model = JevForAudioDecision(self.config(variant)).eval()
+            inputs = self.inputs()
+            if variant == "tiny":
+                inputs["fake_token_len"] = [2]
+            with torch.no_grad():
+                before = model(**inputs)
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                model.save_pretrained(directory)
+                if variant == "base":
+                    config_path = Path(directory) / "config.json"
+                    legacy = json.loads(config_path.read_text())
+                    legacy.pop("variant", None)
+                    config_path.write_text(json.dumps(legacy))
+                clone = JevForAudioDecision.from_pretrained(directory)
+                self.assertEqual(clone.config.variant, variant)
+                self.assertFalse(clone.training)
+                self.assertFalse(any(p.requires_grad for p in clone.parameters()))
+                with torch.no_grad():
+                    after = clone(**inputs)
+                for name in ("choice_logits", "noul_logits", "score_logits", "decision_state"):
+                    torch.testing.assert_close(getattr(before, name), getattr(after, name), rtol=0, atol=0)
+                public_variant = normalize_variant(variant)
+                for requested in (variant, public_variant):
+                    self.assertEqual(JevModel(directory, variant=requested).preflight()["variant"], public_variant)
+                with self.assertRaisesRegex(ValueError, f"checkpoint is {public_variant}"):
+                    JevModel(directory, variant=other).preflight()
+                config_path = Path(directory) / "config.json"
+                published = json.loads(config_path.read_text())
+                published["variant"] = public_variant
+                config_path.write_text(json.dumps(published))
+                self.assertEqual(JevModel(directory, variant=public_variant).preflight()["variant"], public_variant)
+                renamed = JevForAudioDecision.from_pretrained(directory)
+                self.assertEqual(renamed.config.variant, variant)
+                with torch.no_grad():
+                    renamed_output = renamed(**inputs)
+                for name in ("choice_logits", "noul_logits", "score_logits", "decision_state"):
+                    torch.testing.assert_close(getattr(before, name), getattr(renamed_output, name), rtol=0, atol=0)
+
+    def test_decision_only_base_roundtrip_without_ar_output_head(self):
+        import torch
+        from qwen_audio_jev.hf import JevForAudioDecision
+        config = self.config("base")
+        self.assertFalse(hasattr(config, "ar_head_removed"))
+        model = JevForAudioDecision(config).eval()
+        self.assertFalse(hasattr(model.language_model, "lm_head"))
+        self.assertNotIn("language_model.lm_head.weight", model.state_dict())
+        with torch.inference_mode():
+            inputs = self.inputs()
+            before = model(**inputs)
+        with tempfile.TemporaryDirectory() as directory:
+            model.save_pretrained(directory)
+            clone = JevForAudioDecision.from_pretrained(directory)
+            self.assertFalse(hasattr(clone.language_model, "lm_head"))
+            with torch.inference_mode():
+                after = clone(**inputs)
+            for name in ("choice_logits", "noul_logits", "score_logits"):
+                torch.testing.assert_close(getattr(before, name), getattr(after, name), rtol=0, atol=0)
+
+    def test_ar_output_weights_are_rejected_for_both_variants(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+        from qwen_audio_jev.hf import JevForAudioDecision
+        for variant in ("base", "tiny"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                model = JevForAudioDecision(self.config(variant)).eval()
+                self.assertFalse(any("lm_head" in name for name in model.state_dict()))
+                model.save_pretrained(directory)
+                path = Path(directory) / "model.safetensors"
+                state = load_file(path)
+                state["language_model.lm_head.weight"] = torch.zeros(64, 16)
+                save_file(state, path, metadata={"format": "pt"})
+                with self.assertRaisesRegex(ValueError, "without an AR output head"):
+                    inspect_hf_checkpoint(directory)
+                with self.assertRaisesRegex(ValueError, "Incomplete"):
+                    JevForAudioDecision.from_pretrained(directory)
+
+    def test_missing_head_weights_never_leave_random_parameters(self):
+        from safetensors.torch import load_file, save_file
+        from qwen_audio_jev.hf import JevForAudioDecision
+        with tempfile.TemporaryDirectory() as directory:
+            model = JevForAudioDecision(self.config()).eval()
+            model.save_pretrained(directory)
+            path = Path(directory) / "model.safetensors"
+            state = load_file(path)
+            del state["jev_decision_head.score.bias"]
+            save_file(state, path, metadata={"format": "pt"})
+            with self.assertRaisesRegex(ValueError, "decision heads"):
+                inspect_hf_checkpoint(directory)
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                JevForAudioDecision.from_pretrained(directory)
+
+    def test_forward_rejects_gradients_targets_and_wrong_audio_spans(self):
+        import torch
+        from qwen_audio_jev.hf import JevForAudioDecision
+        model = JevForAudioDecision(self.config()).eval()
+        inputs = self.inputs()
+        with self.assertRaisesRegex(RuntimeError, "disabled gradients"):
+            model(**inputs)
+        with torch.no_grad():
+            with self.assertRaisesRegex(ValueError, "without target labels"):
+                model(**inputs, labels=inputs["input_ids"])
+            inputs["fake_token_len"] = [3]
+            with self.assertRaisesRegex(ValueError, "embedding length"):
+                model(**inputs)
+            inputs["fake_token_len"] = [4]
+            inputs["speech"] = [inputs["speech"][0].T]
+            with self.assertRaisesRegex(ValueError, "frames, mel"):
+                model(**inputs)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required")
+    def test_real_wav_processor_returns_time_major_features_and_prefix_only(self):
+        import numpy as np
+        from tokenizers import Tokenizer, models, pre_tokenizers
+        from transformers import PreTrainedTokenizerFast
+        from qwen_audio_jev.hf.processing_jev import JevProcessor
+
+        backend = Tokenizer(models.WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+        backend.pre_tokenizer = pre_tokenizers.Whitespace()
+        tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="[UNK]")
+        tokenizer.add_special_tokens({"additional_special_tokens": ["<decide>", "<decide_streaming>"]})
+        with tempfile.TemporaryDirectory() as directory:
+            filters = Path(directory) / "mel_filters.npz"
+            np.savez(filters, mel_128=np.ones((128, 201), dtype=np.float32))
+            processor = JevProcessor(tokenizer, filters)
+            tiny_processor = JevProcessor(tokenizer, filters, audio_downsample=16)
+            path = Path(directory) / "test.wav"
+            with wave.open(str(path), "wb") as stream:
+                stream.setnchannels(1)
+                stream.setsampwidth(2)
+                stream.setframerate(16000)
+                stream.writeframes(b"\x00\x00" * 16000)
+            request = {"task": "noul", "question": "Is audio_0 speech?", "audio": str(path)}
+            inputs = processor(request)
+            tiny_inputs = tiny_processor(request)
+        self.assertEqual(inputs["speech"][0].shape[1], 128)
+        self.assertNotEqual(inputs["speech"][0].shape[0], 128)
+        self.assertEqual(inputs["input_ids"].shape[1], inputs["decision_position"] + 1)
+        frames = inputs["speech"][0].shape[0]
+        self.assertEqual(tiny_inputs["fake_token_len"], [(frames + 15) // 16])
+        self.assertEqual(tiny_inputs["feature_beg"], inputs["feature_beg"])
+        self.assertEqual(tiny_inputs["decision_position"], inputs["decision_position"] -
+                         inputs["fake_token_len"][0] + tiny_inputs["fake_token_len"][0])
+
+    def test_model_loader_rejects_automatic_multidevice_dispatch(self):
+        from qwen_audio_jev.hf import JevForAudioDecision
+        with self.assertRaisesRegex(ValueError, "one GPU"):
+            JevForAudioDecision.from_pretrained("/missing", device_map="auto")

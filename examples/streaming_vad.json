@@ -1,0 +1,8 @@
+{
+  "task": "noul",
+  "question_id": "vad",
+  "question": "Is human speech active now?",
+  "audio": ["audios/noul-reference.wav"],
+  "streaming": true,
+  "pad_final_chunk": true
+}

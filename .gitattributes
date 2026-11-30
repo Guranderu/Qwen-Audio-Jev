@@ -1,0 +1,3 @@
+# Keep upstream source and license texts byte-for-byte, including whitespace.
+third_party/licenses/** -whitespace -text
+third_party/runtime/** -whitespace -text

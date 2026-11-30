@@ -1,0 +1,17 @@
+{
+  "task": "noul",
+  "question_id": "same_speaker",
+  "question": "Are audio_0 and audio_1 spoken by the same person?",
+  "criteria": {
+    "true": "The two recordings contain the same speaker.",
+    "false": "The two recordings contain different speakers."
+  },
+  "audio": [
+    "audios/noul-reference.wav",
+    "audios/noul-comparison.wav"
+  ],
+  "audio_roles": [
+    "reference",
+    "comparison"
+  ]
+}

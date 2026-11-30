@@ -1,0 +1,135 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import wave
+from unittest.mock import patch
+
+from qwen_audio_jev.cli import load_batch, load_request, main
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        audio = Path(directory.name) / "audio.wav"
+        audio.write_bytes(b"placeholder")
+        self.audio = str(audio)
+
+    def request(self, qid):
+        return {"task": "noul", "question": "Speech?", "audio": self.audio, "question_id": qid}
+
+    def invoke(self, arguments):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main(arguments)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_bundled_examples_use_task_specific_wav_files(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        batch = [request for _, request in load_batch(examples / "batch.jsonl")]
+        self.assertEqual([request["task"] for request in batch], ["choice", "noul", "score"])
+        audio_paths = set()
+        for request in batch:
+            with self.subTest(task=request["task"]):
+                self.assertEqual(request, load_request(examples / (request["task"] + ".json")))
+                self.assertEqual(len(request["audio"]), 2 if request["task"] == "noul" else 1)
+                for filename in request["audio"]:
+                    self.assertNotIn(filename, audio_paths)
+                    audio_paths.add(filename)
+                    with wave.open(filename) as wav:
+                        self.assertEqual((wav.getnchannels(), wav.getsampwidth()), (1, 2))
+                        self.assertEqual(wav.getframerate(), 48_000 if request["task"] == "score" else 16_000)
+                        self.assertGreater(wav.getnframes(), 0)
+
+    def test_validate_batch_preserves_ids_and_physical_line_numbers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / "requests.jsonl"
+            batch.write_text(json.dumps(self.request("first")) + "\n\n" + json.dumps(self.request("second")) + "\n")
+            output = root / "nested" / "results.jsonl"
+            code, stdout, stderr = self.invoke(["--batch", str(batch), "--output", str(output), "--validate-only"])
+            self.assertEqual(code, 0, stderr)
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+            self.assertEqual([record["line"] for record in records], [1, 3])
+            self.assertEqual([record["question_id"] for record in records], ["first", "second"])
+            self.assertEqual(json.loads(stdout)["requests"], 2)
+
+    def test_all_input_records_validated_before_output_or_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch, output = root / "requests.jsonl", root / "output.jsonl"
+            invalid = {**self.request("invalid"), "task": "not-a-task"}
+            batch.write_text(json.dumps(self.request("first")) + "\n" + json.dumps(invalid))
+            with patch("qwen_audio_jev.cli.JevModel.run_request") as worker:
+                code, stdout, stderr = self.invoke(["--batch", str(batch), "--output", str(output), "--validate-only"])
+            self.assertEqual(code, 2)
+            self.assertIn("line 2", stderr)
+            self.assertIn("invalid", stderr)
+            self.assertFalse(output.exists())
+            worker.assert_not_called()
+
+    def test_json_parse_error_does_not_reuse_previous_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / "requests.jsonl"
+            batch.write_text(json.dumps(self.request("first")) + "\n{" )
+            with self.assertRaisesRegex(ValueError, "line 2.*question_id='\\?'"):
+                load_batch(batch)
+
+    def test_batch_requires_output(self):
+        code, stdout, stderr = self.invoke(["--batch", "anything.jsonl", "--validate-only"])
+        self.assertEqual(code, 2)
+        self.assertIn("requires --output", stderr)
+
+    def test_empty_batch_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch, output = root / "requests.jsonl", root / "output.jsonl"
+            batch.write_text("\n\n")
+            code, stdout, stderr = self.invoke(["--batch", str(batch), "--output", str(output), "--validate-only"])
+            self.assertEqual(code, 2)
+            self.assertIn("no requests", stderr)
+            self.assertFalse(output.exists())
+
+    def test_batch_relative_audio_paths_resolve_against_jsonl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "audio.wav").write_bytes(b"placeholder")
+            batch = root / "requests.jsonl"
+            batch.write_text(json.dumps({**self.request("relative"), "audio": ["audio.wav"]}))
+            requests = load_batch(batch)
+            self.assertEqual(requests[0][1]["audio"], [str((root / "audio.wav").resolve())])
+
+    def test_runtime_failure_reports_line_and_preserves_completed_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch, output = root / "requests.jsonl", root / "output.jsonl"
+            batch.write_text("\n".join(json.dumps(self.request(qid)) for qid in ["first", "second"]))
+            with patch("qwen_audio_jev.cli.JevModel.preflight"), patch(
+                    "qwen_audio_jev.cli.JevModel.run_request", side_effect=[{"ok": 1}, RuntimeError("worker failed")]):
+                code, stdout, stderr = self.invoke(["--batch", str(batch), "--output", str(output)])
+            self.assertEqual(code, 2)
+            self.assertIn("line 2", stderr)
+            self.assertIn("second", stderr)
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["question_id"], "first")
+
+    def test_existing_batch_output_preserved_without_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch, output = root / "requests.jsonl", root / "output.jsonl"
+            batch.write_text(json.dumps(self.request("first")))
+            output.write_text("keep me\n")
+            with patch("qwen_audio_jev.cli.JevModel.run_request") as worker:
+                code, stdout, stderr = self.invoke(["--batch", str(batch), "--output", str(output), "--validate-only"])
+            self.assertEqual(code, 2)
+            self.assertEqual(output.read_text(), "keep me\n")
+            worker.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

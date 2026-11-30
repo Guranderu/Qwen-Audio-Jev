@@ -1,0 +1,151 @@
+"""Streaming prompt, native 160 ms frontend, causal prefix and resident-session checks."""
+import copy
+import json
+from pathlib import Path
+import unittest
+import tempfile
+from unittest import mock
+
+from qwen_audio_jev.protocol import (bundle_for, normalize_request, stream_response_for,
+                                     validate_stream_response)
+import test_hf as hf_tests
+from streaming_fixtures import aligned_tokenizer
+
+AUDIO = str(Path(__file__).resolve().parents[1] / 'examples/audios/noul-reference.wav')
+
+
+class StreamingProtocolTests(unittest.TestCase):
+    def test_one_stream_and_explicit_padding_are_required(self):
+        base = dict(task="noul", question="Speech?", audio=AUDIO, streaming=True)
+        for changes in ({"streaming": "true"}, {"audio": [AUDIO, AUDIO]},
+                        {"pad_final_chunk": "yes"}, {"streaming": False, "pad_final_chunk": True}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                normalize_request({**base, **changes})
+
+    def test_prompt_and_timestamps_preserve_all_decisions(self):
+        request = normalize_request(dict(task="score", question="SNR?", criteria=["low", "high"],
+                                        score_values=[-10, 30], audio=AUDIO, streaming=True))
+        data = bundle_for(request)
+        data["checkpoint"] = {"variant": "tiny"}
+        system = data["example"]["messages"][0]["content"]
+        self.assertEqual(json.loads(system.split("\n\n", 1)[1])["questions"]["q1"]["criteria"],
+                         {"0": "low", "1": "high"})
+        self.assertEqual(data["example"]["messages"][1]["content"], "<|audio_start|>")
+        response = stream_response_for(data, [[.8, .2], [.3, .7]], 3000)
+        self.assertEqual(response["steps"][0]["response"]["model"], "qwen-audio-3.1-jev-tiny")
+        self.assertEqual(response["padded_samples"], 2120)
+        self.assertEqual([s["score_level"] for s in response["steps"]], [0, 1])
+        self.assertEqual([s["end_sample"] for s in response["steps"]], [2560, 3000])
+        self.assertEqual(validate_stream_response(data, response), response)
+        for changes in ({"sample_rate": 8000}, {"padded_samples": 0}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_stream_response(data, {**response, **changes})
+        bad = copy.deepcopy(response)
+        bad["steps"][0]["time_seconds"] = 99
+        with self.assertRaises(ValueError):
+            validate_stream_response(data, bad)
+
+
+@unittest.skipUnless(hf_tests.hf_available(), "Optional torch and Transformers 5.3.0")
+class NativeStreamingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import torch
+        from qwen_audio_jev.hf import JevForAudioDecision
+        from qwen_audio_jev.hf.processing_jev import JevProcessor
+        torch.manual_seed(17)
+        cls.tokenizer = aligned_tokenizer()
+        import numpy as np
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        filters = Path(cls.temp.name) / 'mel_filters.npz'
+        np.savez(filters, mel_128=np.ones((128, 201), dtype=np.float32))
+        cls.processor = JevProcessor(cls.tokenizer, filters, audio_downsample=16)
+        config = hf_tests.NativeHFTests.config("tiny")
+        config.text_config.vocab_size = len(cls.tokenizer)
+        config.audio_config["input_size"] = 128
+        cls.model = JevForAudioDecision(config).eval().requires_grad_(False)
+
+    def test_chunk_frontend_and_token_layout_match_current_streaming_contract(self):
+        import torch
+        from qwen_audio_jev.hf.streaming_jev import chunk_features, packed_stream, stream_prefix
+        request = normalize_request(dict(task="noul", question="Is human speech active now?",
+                                        audio=AUDIO, question_id="vad", streaming=True))
+        prefix, marker = stream_prefix(self.processor, request)
+        self.assertEqual(marker, self.tokenizer.convert_tokens_to_ids('<decide_streaming>'))
+        wave = torch.randn(2560 * 3)
+        speech = chunk_features(self.processor, wave)
+        for i, features in enumerate(speech):
+            self.assertEqual(tuple(features.shape), (16, 128))
+            torch.testing.assert_close(features, chunk_features(self.processor, wave[i*2560:(i+1)*2560])[0])
+        data = packed_stream(prefix, marker, speech, 2048)
+        self.assertEqual(data["input_ids"][0].tolist(), prefix + [0, marker] * 3)
+        self.assertEqual(data["decision_positions"], [len(prefix) + 1 + i * 2 for i in range(3)])
+        self.assertEqual(data["fake_token_len"], [1, 1, 1])
+        with torch.inference_mode():
+            full = self.model(**data)
+            short = self.model(**packed_stream(prefix, marker, speech[:2], 2048))
+            altered = list(speech[:2]) + chunk_features(self.processor, torch.randn(2560) * 4)
+            future = self.model(**packed_stream(prefix, marker, altered, 2048))
+        for name in ("choice_logits", "noul_logits", "score_logits"):
+            torch.testing.assert_close(getattr(full, name)[:, :2], getattr(short, name), rtol=1e-4, atol=1e-5)
+            torch.testing.assert_close(getattr(full, name)[:, :2], getattr(future, name)[:, :2], rtol=0, atol=0)
+
+    def test_resident_session_emits_per_chunk_and_matches_file_decoding(self):
+        import torch
+        from qwen_audio_jev.hf.streaming_jev import (JevStreamingSession, chunk_features,
+                                                   packed_stream, probabilities_for)
+        for task, criteria in (("choice", {"B": "bird", "A": "dog"}),
+                               ("noul", None), ("score", ["low", "high"])):
+            with self.subTest(task=task):
+                session = JevStreamingSession(self.model, self.processor, task=task,
+                                              question="Question?", criteria=criteria)
+                wave = torch.randn(2560 * 2 + 123)
+                self.assertEqual(session.push(wave[:1000]), [])
+                steps = session.push(wave[1000:5120])
+                self.assertEqual(len(steps), 2)
+                self.assertEqual(steps[0]["response"]["model"], "qwen-audio-3.1-jev-tiny")
+                session.push(wave[5120:])
+                with self.assertRaisesRegex(ValueError, "Partial"):
+                    session.finish()
+                tail = session.finish(pad_final_chunk=True)
+                self.assertEqual(tail[0]["end_sample"], len(wave))
+                self.assertEqual(tail[0]["padded_samples"], 2437)
+                padded = torch.nn.functional.pad(wave, (0, 2437))
+                speech = chunk_features(self.processor, padded)
+                with torch.inference_mode():
+                    out = self.model(**packed_stream(session.prefix, session.marker, speech, 2048))
+                count = len(session.bundle["request"]["questions"]["q1"]["criteria"])
+                probabilities = probabilities_for(out, task, count, streaming=True)
+                expected = stream_response_for(session.bundle, probabilities, len(wave))
+                for actual, wanted in zip(steps + tail, expected["steps"]):
+                    a, b = actual["response"]["answers"]["q1"], wanted["response"]["answers"]["q1"]
+                    if task == "noul":
+                        self.assertAlmostEqual(a["noul"], b["noul"], places=5)
+                    else:
+                        torch.testing.assert_close(torch.tensor(list(a["probabilities"].values())),
+                                                   torch.tensor(list(b["probabilities"].values())), rtol=1e-4, atol=1e-5)
+                with self.assertRaisesRegex(ValueError, "closed"):
+                    session.push(torch.zeros(2560))
+
+    def test_file_padding_and_context_overflow_are_explicit(self):
+        import torch
+        from qwen_audio_jev.hf.streaming_jev import streaming_inputs, JevStreamingSession
+        self.processor._prepare_frontend()
+        request = dict(task="noul", question="Speech?", audio=AUDIO, streaming=True)
+        with mock.patch("funasr.utils.load_utils.load_audio", return_value=torch.ones(3000)):
+            with self.assertRaisesRegex(ValueError, "partial"):
+                streaming_inputs(self.processor, request)
+            inputs, samples = streaming_inputs(self.processor, request, pad_final_chunk=True)
+            self.assertEqual(samples, 3000)
+            self.assertEqual(len(inputs["decision_positions"]), 2)
+        session = JevStreamingSession(self.model, self.processor, task="noul", question="Speech?")
+        old_cap = self.processor.max_length
+        try:
+            self.processor.max_length = len(session.prefix) + 2
+            with self.assertRaisesRegex(ValueError, "context"):
+                session.push(torch.zeros(5120))
+            self.assertEqual(session.speech, [])
+            self.assertEqual(session.buffer.numel(), 0)
+        finally:
+            self.processor.max_length = old_cap

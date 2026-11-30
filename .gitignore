@@ -1,0 +1,47 @@
+# Local configuration and authentication; never publish secrets.
+.env
+.env.*
+*.pem
+*.key
+.ossutilconfig*
+*credentials*
+*secrets*
+
+# External runtime, checkpoints, private audio and inference artifacts.
+.runtime/
+/workspace/
+/checkpoints/
+/data/
+/runs/
+/outputs/
+/examples/audios/*
+/examples/demo-audios/
+*.distcp
+*.pt
+*.pth
+*.safetensors
+*.wav
+!/examples/audios/choice.wav
+!/examples/audios/noul-reference.wav
+!/examples/audios/noul-comparison.wav
+!/examples/audios/score.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.log
+*.tar
+*.tar.gz
+*.zip
+*.whl
+
+# Local Python/tool artifacts.
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+.DS_Store

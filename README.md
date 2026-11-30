@@ -1,0 +1,193 @@
+# Qwen-Audio-Jev
+
+[![arXiv](https://img.shields.io/badge/arXiv-2610.21614-b31b1b?style=flat-square&logo=arxiv)](https://arxiv.org/abs/2610.21614)
+[![Hugging Face Jev](https://img.shields.io/badge/Hugging%20Face-Jev-FFD21E?style=flat-square&logo=huggingface&logoColor=black)](https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev)
+[![Hugging Face Jev-Tiny](https://img.shields.io/badge/Hugging%20Face-Jev--Tiny-FFD21E?style=flat-square&logo=huggingface&logoColor=black)](https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny)
+[![Demo](https://img.shields.io/badge/Demo-Try%20it%20online-2EA44F?style=flat-square)](https://qwenaudio.github.io/qwen-audio-jev/)
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+Qwen-Audio-Jev turns audio, a natural-language question, and an explicit answer
+space into a structured decision. A dedicated decision head returns probabilities
+or a rating in one question-conditioned forward pass, without autoregressive
+answer generation or free-text answer parsing.
+
+[Model Weights](docs/huggingface.md#weight-downloads) ·
+[Task Demos](examples/TASKS.md) · [Roadmap](#roadmap) · [Citation](#citation)
+
+<a href="https://qwenaudio.github.io/qwen-audio-jev/#demos">
+  <img src="docs/assets/decision-demo.gif" alt="Four-task walkthrough: select Choice, Noul, Score, or Streaming decisions; type a prompt and answer criteria; add audio; inspect candidate probabilities, a proposition probability, a rating, or continuous decisions." width="960" />
+</a>
+
+**Select a task → write a prompt → define the answers → add audio → decide.**
+The animation walks through Choice candidates, Noul true/false criteria, Score
+levels, and Tiny streaming decisions every 160 ms.
+Open the [interactive audio demo](https://qwenaudio.github.io/qwen-audio-jev/#demos)
+to hear the samples. [Animation guide](docs/assets/decision-demo.md).
+
+## Highlights
+
+- **Unified decision modeling across speech, sound, and music.** A shared
+  audio-language backbone follows natural-language questions to perform semantic
+  understanding, acoustic recognition, speaker verification, turn completion,
+  and perceptual quality assessment through Choice, Noul, and Score.
+- **Single-pass inference with native decision outputs.** Dedicated heads
+  directly produce candidate distributions, proposition probabilities, and
+  expected ratings in one forward pass, eliminating autoregressive answer
+  decoding and free-text answer parsing.
+- **Full-clip and causal streaming support.** The larger variant handles general-purpose
+  decisions on complete recordings. The compact Tiny variant supports both full-clip
+  inference and streaming decisions at 160 ms audio steps.
+
+## Model Architecture and Family
+
+<a href="docs/assets/jev-architecture.pdf">
+  <img src="docs/assets/jev-architecture.png" alt="Qwen-Audio-Jev model architecture" width="800" />
+</a>
+
+Qwen-Audio-Jev combines an audio encoder, an audio-to-language adaptor, a language
+backbone, and dedicated decision heads. The backbone processes the audio together
+with the question and answer specification; the requested head directly returns
+a Choice, Noul, or Score result. Both variants omit the AR text output head.
+
+### Model Family
+
+| Model | Audio encoder parameters | Language model | Intended use |
+| --- | --- | --- | --- |
+| **Qwen-Audio-3.1-Jev** | ~636M | Qwen3.5-35B-A3B MoE, ~35B total and ~3B active parameters per token | General-purpose audio decisions, including audio question answering, speaker verification, and audio quality assessment |
+| **Qwen-Audio-3.1-Jev-Tiny** | ~160M | Qwen3.5-0.8B, dense, ~0.8B parameters | Deployments with limited inference resources |
+
+## Supported Tasks
+
+| Task | Purpose | Output |
+| --- | --- | --- |
+| `choice` | Select a category or answer from candidates | Selected option and candidate probabilities |
+| `noul` | Evaluate a proposition, such as whether two recordings are from the same speaker | Probability that the proposition is true, 0–1 |
+| `score` | Rate ordered attributes such as audio quality | Level probabilities, expected level index, and optional mapped rating via `score_values` |
+
+Supports Hugging Face safetensors checkpoints and single-GPU inference.
+
+| Interface | Task coverage | Usage demos |
+| --- | --- | --- |
+| Choice | Audio QA and spoken-language understanding; intent, dialect, scene, instrument, non-speech sound, emotion, command, language, speaker gender, and age classification | [Choice task demos](examples/TASKS.md#choice) |
+| Noul | Speaker verification, yes/no audio QA, turn completion, speech activity, overlapping speech, sarcasm, and synthetic speech detection | [Noul task demos](examples/TASKS.md#noul) |
+| Score | Overall speech quality, noise, coloration, discontinuity, loudness, pronunciation accuracy, fluency, prosody, and intelligibility | [Score task demos](examples/TASKS.md#score) |
+| Streaming decisions | Speech activity probability and rolling SNR levels, updated every 160 ms | [Streaming task demos](examples/TASKS.md#qwen-audio-31-jev-tiny-streaming) |
+
+The [interactive demo page](https://qwenaudio.github.io/qwen-audio-jev/#demos)
+provides audio playback and example predictions for ten complete-audio cases
+and two streaming decision cases.
+
+## Performance
+
+Selected benchmark results:
+
+| Task / benchmark | Metric | Qwen-Audio-3.1-Jev | Qwen-Audio-3.1-Jev-Tiny |
+| --- | --- | --- | --- |
+| Audio QA / MMAU Full | Accuracy ↑ | 79.23% | 71.79% |
+| Spoken-language understanding / MMSU | Accuracy ↑ | 82.38% | 66.58% |
+| Speaker verification / VoxCeleb1-O | Accuracy ↑ | 94.20% | 93.23% |
+| Overall speech quality / NISQA | Pearson ↑ | 0.8164 | 0.8057 |
+| Streaming speech activity / AISHELL-4 | Accuracy ↑ | — | 92.03% |
+| Streaming rolling SNR | Ordinal MAE ↓ | — | 0.6348 levels |
+
+See [Benchmark Results](docs/benchmarks.md) for all classification, judgment,
+quality, and streaming metrics and their scale definitions.
+
+## Quick Start
+
+### 1. Choose a model
+
+Both models use the same repository, installation, and API.
+
+| Model | `--variant` | Non-streaming | Streaming |
+| --- | --- | --- | --- |
+| Qwen-Audio-3.1-Jev | `qwen-audio-3.1-jev` | Supported | — |
+| Qwen-Audio-3.1-Jev-Tiny | `qwen-audio-3.1-jev-tiny` | Supported | Supported |
+
+Each checkpoint must be a complete local HF Jev directory containing the
+configuration, safetensors, tokenizer, and mel filters. See
+[HF Models and Loading](docs/huggingface.md) for the directory layout.
+
+### 2. Install
+
+Requirements: Linux, Python 3.10–3.12, and matching CUDA builds of PyTorch and
+TorchAudio. Install those first; the setup script installs Transformers 5.3.0
+and the audio dependencies, and prepares FFmpeg if needed.
+
+```bash
+JEV_REPOSITORY_URL="https://github.com/QwenAudio/Qwen-Audio-Jev.git"
+git clone "$JEV_REPOSITORY_URL" Qwen-Audio-Jev
+cd Qwen-Audio-Jev
+
+python scripts/setup_hf.py --venv .venv
+source .venv/bin/activate
+```
+
+For vendor images with existing dependency conflicts, add
+`--allow-existing-conflicts` to the setup command. See
+[Dependency Installation](docs/dependencies.md) for details.
+
+### 3. Set the checkpoint and GPU
+
+Use the checkpoint for the model selected in step 1. The loader detects Qwen-Audio-3.1-Jev
+or Qwen-Audio-3.1-Jev-Tiny from the checkpoint configuration.
+
+```bash
+export JEV_CHECKPOINT="/path/to/jev-hf"
+export CUDA_VISIBLE_DEVICES=0
+
+mkdir -p runs
+JEV_RUN_DIR=$(mktemp -d "$PWD/runs/inference.XXXXXX")
+```
+
+The command below uses this checkpoint and output directory. Start a new run
+directory when repeating them; existing output files are never overwritten.
+
+### 4. Run inference
+
+Run one request with the selected Qwen-Audio-3.1-Jev or Qwen-Audio-3.1-Jev-Tiny checkpoint:
+
+```bash
+qwen-audio-jev --input examples/choice.json --output "$JEV_RUN_DIR/choice.json"
+```
+
+For additional inference patterns, see [batch requests](examples/README.md#batch-requests),
+the [Python API](examples/README.md#python), and
+[waveform-packet input](examples/README.md#waveform-packets-in-python).
+
+[Environment](docs/environment.md) · [HF Models and Loading](docs/huggingface.md) ·
+[Third-Party Notices](THIRD_PARTY_NOTICES.md)
+
+## Roadmap
+
+- [x] Release the model inference interfaces, HF loading, CLI, and Python API.
+- [x] Support streaming VAD and rolling SNR, with file and waveform-packet examples.
+- [x] Publish task demos, benchmark summaries, and audio provenance.
+- [ ] Extend non-streaming understanding and decision capabilities to longer audio.
+- [ ] Expand streaming decisions to support more general audio understanding and decision tasks.
+
+## Citation
+
+```bibtex
+@misc{chen2026qwenaudiojev,
+  title         = {{Qwen-Audio-Jev}: A Unified Interface for Audio Decisions},
+  author        = {Daren Chen and Guoguo Chen and Peixin Chen and Xie Chen and
+                   Yanni Chen and Zhigao Chen and Zhiyun Fan and Ying Fang and
+                   Zhifu Gao and Qing Gu and Jiajun He and Yunjie Ji and
+                   Kangqi Jing and Jingbei Li and Xiangang Li and Yalin Li and
+                   Zengxi Li and Baiji Liu and Yaming Liu and Ying Liu and
+                   Zhaoci Liu and Yexin Lu and Yiping Peng and Yuezhang Peng and Zhendong Peng and
+                   Yu Pu and Yang Shi and Xin Shu and Xingchen Song and Biao Tian and
+                   Xiaoyu Tian and Peiyao Wang and
+                   Tianzi Wang and Wupeng Wang and Yuzhong Wu and Yunchong Xiao and
+                   Menglong Xu and Nan Yang and Jianwei Yu and Jixing Yu and
+                   Renjie Yu and Shimin Zhang and Sitong Zhao and Ruichen Zheng and Guangdong Zhou},
+  year          = {2026},
+  eprint        = {2610.21614},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.SD},
+  doi           = {10.48550/arXiv.2610.21614},
+  url           = {https://arxiv.org/abs/2610.21614}
+}
+```

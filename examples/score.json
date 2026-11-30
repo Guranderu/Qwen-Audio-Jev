@@ -1,0 +1,9 @@
+{
+  "task": "score",
+  "question_id": "speech_quality",
+  "question": "Rate the overall perceived speech quality of audio_0 from very poor to excellent.",
+  "criteria": ["Very poor (1)", "Poor (2)", "Fair (3)", "Good (4)", "Excellent (5)"],
+  "score_values": [1, 2, 3, 4, 5],
+  "audio": ["audios/score.wav"],
+  "audio_roles": ["input"]
+}
