@@ -1,6 +1,6 @@
 # Qwen-Audio-Jev
 
-[![arXiv](https://img.shields.io/badge/arXiv-2610.21614-b31b1b?style=flat-square&logo=arxiv)](https://arxiv.org/abs/2610.21614)
+[![Technical Report](https://img.shields.io/badge/Technical_Report-PDF-b31b1b?style=flat-square)](docs/technical_report.pdf)
 [![Hugging Face Jev](https://img.shields.io/badge/Hugging%20Face-Jev-FFD21E?style=flat-square&logo=huggingface&logoColor=black)](https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev)
 [![Hugging Face Jev-Tiny](https://img.shields.io/badge/Hugging%20Face-Jev--Tiny-FFD21E?style=flat-square&logo=huggingface&logoColor=black)](https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny)
 [![Demo](https://img.shields.io/badge/Demo-Try%20it%20online-2EA44F?style=flat-square)](https://qwenaudio.github.io/qwen-audio-jev/)
